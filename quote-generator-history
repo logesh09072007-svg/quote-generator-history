@@ -1,0 +1,65 @@
+from flask import Flask, render_template, jsonify
+import sqlite3
+import requests
+from datetime import datetime
+
+app = Flask(__name__)
+DB_NAME = "quotes.db"
+QUOTE_API_URL = "https://dummyjson.com/quotes/random"
+
+def init_db():
+    with sqlite3.connect(DB_NAME) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS quote_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                quote TEXT NOT NULL,
+                author TEXT NOT NULL,
+                fetched_at TEXT NOT NULL
+            )
+        """)
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+@app.route("/api/history", methods=["GET"])
+def get_history():
+    with sqlite3.connect(DB_NAME) as conn:
+        cursor = conn.execute(
+            "SELECT id, quote, author, fetched_at FROM quote_history ORDER BY id DESC"
+        )
+        history = [
+            {"id": row[0], "quote": row[1], "author": row[2], "fetched_at": row[3]}
+            for row in cursor.fetchall()
+        ]
+    return jsonify(history)
+
+@app.route("/api/new-quote", methods=["POST"])
+def fetch_new_quote():
+    try:
+        response = requests.get(QUOTE_API_URL, timeout=5)
+        response.raise_for_status()
+        data = response.json()
+        quote_text = data.get("quote", "Keep pushing forward.")
+        author = data.get("author", "Unknown")
+    except requests.RequestException:
+        return jsonify({"error": "Failed to fetch quote from external API"}), 502
+
+    fetched_at = datetime.now().strftime("%b %d, %I:%M %p")
+    with sqlite3.connect(DB_NAME) as conn:
+        cursor = conn.execute(
+            "INSERT INTO quote_history (quote, author, fetched_at) VALUES (?, ?, ?)",
+            (quote_text, author, fetched_at)
+        )
+        quote_id = cursor.lastrowid
+
+    return jsonify({
+        "id": quote_id,
+        "quote": quote_text,
+        "author": author,
+        "fetched_at": fetched_at
+    }), 201
+
+if __name__ == "__main__":
+    init_db()
+    app.run(debug=True)
